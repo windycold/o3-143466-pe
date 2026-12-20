@@ -1,0 +1,6 @@
+# Zig constant	kernel symbol	generated doc comment
+# Regenerate src/kernel_addrs.zig with: python3 tools/gen_kernel_addrs.py
+KERNEL_BASE	_text	Link-time kernel image base (`_text`); add the runtime KASLR slide.
+INET6_CLEANUP_SOCK	inet6_cleanup_sock	`inet6_cleanup_sock` — kprobe here yields `ip` (slide) and `np` (sk+0x358).
+SOCK_RFREE	sock_rfree	`sock_rfree` — kCFI-valid skb destructor (`typeid = 0x121b693e`).
+SELINUX_STATE	selinux_state	`struct selinux_state` (BTF offset 0: `bool enforcing`); low u32 - 1 clears the byte.

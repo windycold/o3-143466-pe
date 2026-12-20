@@ -28,7 +28,8 @@ load a KernelSU LKM in-process.
 ```
 build.zig / build.zig.zon
 src/sys.zig          Self-contained aarch64 syscall layer
-src/target.zig       Target kernel constants, structure offsets, symbol addresses
+src/kernel_addrs.zig AUTO-GENERATED kernel symbol addresses (from kernel/syms.txt)
+src/target.zig       Structure offsets, geometry; re-exports LINK_* symbol addresses
 src/log.zig          stderr logging
 src/util.zig         File I/O, integer parsing, bufPrintZ
 src/status.zig       /proc/self/status parser
@@ -41,6 +42,10 @@ src/kallsyms.zig     Lookup over the curated embedded symbol table
 src/kallsyms.bin     Curated ~268-symbol map (~3 KB; not the full 1.7 MB map)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
+tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
+tools/kernel_addrs.txt      manifest: Zig constant <TAB> kernel symbol <TAB> doc
+tools/gen_kallsyms.py       generates src/kallsyms.bin
+tools/ksu_syms.txt          allow-list for KSU LKM imports
 ```
 
 ## Build and Test
@@ -58,6 +63,30 @@ For another LKM regenerate it with
 `python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (or `--all` for the full
 139,832-symbol map). If your Zig global cache must not be placed on the
 system drive, set `ZIG_GLOBAL_CACHE_DIR` to a path on another drive.
+
+## Kernel upgrade
+
+Every kernel-image symbol address used at runtime is generated into
+`src/kernel_addrs.zig` from `kernel/syms.txt` and `tools/kernel_addrs.txt`:
+
+```bash
+# 1. replace kernel/syms.txt with the new System.map / kallsyms dump
+python3 tools/gen_kernel_addrs.py         # regenerate src/kernel_addrs.zig
+python3 tools/gen_kallsyms.py             # regenerate src/kallsyms.bin (base follows _text)
+python3 tools/gen_kernel_addrs.py --check # optional: fail if stale
+zig build test && zig build -Drelease=true
+```
+
+- `tools/kernel_addrs.txt` maps each Zig constant to a kernel symbol and doc
+  comment; add a row there if the chain starts using another symbol.  Missing
+  or ambiguous symbols abort generation.
+- The link base is taken from `_text` (must be 2 MiB aligned);
+  `gen_kallsyms.py` derives the same base from `syms.txt`, so a kernel rebuilt
+  at a different base needs no Python edits.
+- Structure offsets and spray geometry in `src/target.zig` remain manual —
+  re-verify them against the new kernel's BTF before trusting a new build.
+- The host tests cross-check `kernel_addrs.zig` against the embedded
+  `kallsyms.bin` table.
 
 ## Usage
 
