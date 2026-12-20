@@ -187,12 +187,12 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
    it to `SHN_ABS` with `link_addr + slide`, copies the patched image to a
    memfd, and calls `finit_module`. The included `assets/ksu.ko` is the
    official KernelSU LKM for this kernel; other symbol-compatible aarch64
-   KernelSU variants can be used by replacing `/data/local/tmp/ksu.ko`. An
-   optional `/data/local/tmp/ksufd.ko` is loaded if present.
+   KernelSU variants can be used by replacing `/data/local/tmp/ksu.ko`.
 
 7. **Proof and quarantine.** Forks and executes `/system/bin/sh` to print
    `id`, uid/gid, and capabilities (`[WIN]`). The process then ignores
-   termination signals and sleeps forever while keeping all socket
+   termination signals, removes the tracefs kprobes, stops tracing and parks
+   in an untimed futex wait (no periodic timers) while keeping all socket
    descriptors open.
 
 ## Safety Notes
@@ -206,6 +206,17 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
 - Do not modify the fake skb layout or payload geometry without re-validating
   all constraints; the target kernel panics on any oops (`panic_on_oops=1`).
 
+## Idle power after root
+
+- On success, failure with hazard retained, or pre-hazard error, the tool
+  disables tracing, disables the `o3pe`/`irq` event groups, unregisters the
+  four kprobes and shrinks the ring buffer before exiting or parking.
+- The quarantined process blocks in an untimed `futex` wait, so it does not
+  wake up periodically.
+- Do not load extra kernel helper modules (for example syscall-hook helpers):
+  they are not needed for `su` and add hot-path kprobe overhead.  Delete stale
+  copies from `/data/local/tmp` before using the device.
+
 ## Troubleshooting
 
 | Symptom | Action |
@@ -213,6 +224,5 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
 | `Permission denied` when pushing/writing `/data/local/tmp` | Use a new filename/path and `chmod 755`. |
 | `check` exits non-zero (`SelftestTimeout`, `PcoNotObserved`, etc.) | Reboot to a clean state and rerun `check`. |
 | `KSU_INPROC_FINIT err=NotFound` | Push `assets/ksu.ko` to `/data/local/tmp/ksu.ko`. |
-| `KSUFD_FINIT err=NotFound` | Benign; `/data/local/tmp/ksufd.ko` is optional. |
 | No `[ORACLE]` marker hit | The run has entered quarantine; reboot and retry. |
 | Command does not exit | Expected after hazard; disconnect the host client with Ctrl-C. |

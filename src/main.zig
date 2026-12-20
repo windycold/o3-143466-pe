@@ -37,7 +37,6 @@ const ksu = @import("ksu.zig");
 const MAX_TRIG: usize = 300;
 const BASE_PORT: u16 = 20000;
 const KSU_KO: [*:0]const u8 = "/data/local/tmp/ksu.ko";
-const KSUFD_KO: [*:0]const u8 = "/data/local/tmp/ksufd.ko";
 
 var g_trigs: [MAX_TRIG]trigger.Trig = @splat(.{});
 var g_trig_np: [MAX_TRIG]u64 = @splat(0); // parent pinfo ptr per trigger (from u6 at ADDRFORM)
@@ -95,18 +94,27 @@ fn hold(reason: []const u8) noreturn {
     ignoreStopSignals();
     log.print("[QUARANTINE] reason={s}\n", .{reason});
     log.print("[QUARANTINE] holding dangling socket fds; DO NOT kill this process, reboot the device to clean up.\n", .{});
+    _ = util.writeFile("/proc/self/oom_score_adj", "-1000") catch {};
+    // Tear down tracefs before parking: stop tracing, disable/remove all four
+    // kprobes and shrink the ring buffer.  Otherwise getuid/prepare_creds/
+    // sock_rfree kprobes keep firing and filling the ring forever.
+    trace.cleanup();
+    // Park in an untimed futex wait: no periodic timer wakeups.
+    var park: u32 = 0;
     while (true) {
-        sys.sleepMs(10_000) catch {};
+        sys.futexWait(&park, 0, -1) catch {};
     }
 }
 
 fn die(reason: []const u8) noreturn {
     log.print("[-] {s}\n", .{reason});
+    trace.cleanup();
     sys.exitGroup(1);
 }
 
 fn dieErr(what: []const u8, e: anyerror) noreturn {
     log.print("[-] {s}: {s}\n", .{ what, @errorName(e) });
+    trace.cleanup();
     sys.exitGroup(1);
 }
 
@@ -346,10 +354,12 @@ fn runCheck() noreturn {
     if (pid > 0) {
         var wst: i32 = 0;
         _ = sys.wait4(pid, &wst, 0) catch {};
+        trace.cleanup();
         sys.exitGroup(waitExitCode(wst));
     }
     const cred = waitCred(fork_tid) catch |e| dieErr("prepare_creds probe did not yield a cred pointer", e);
     log.print("[*] CHECK_OK cred={x}\n", .{cred});
+    trace.cleanup();
     sys.exitGroup(0);
 }
 
@@ -750,13 +760,9 @@ pub fn main() void {
             log.print("[*] KSU_INPROC_FINIT err={s} kernelsu_live={}\n", .{ @errorName(err), ksu_live });
             if (err == error.AlreadyExists) ksu_live = true;
         }
-        if (ksu_live) {
-            if (ksu.loadFile(KSUFD_KO, g_slide, "")) |st2| {
-                log.print("[+] KSUFD_FINIT ok bound={d} missing={d} size={d}\n", .{ st2.bound, st2.missing, st2.size });
-            } else |err| {
-                log.print("[*] KSUFD_FINIT err={s}\n", .{@errorName(err)});
-            }
-        }
+        // Do NOT auto-load auxiliary helper modules: they are not needed for
+        // `su`, and helpers that register hot-path kprobes (e.g. invoke_syscall)
+        // cause system-wide CPU / battery drain.
         ksu_live = ksu.moduleLive();
         const stf = status.read() catch st;
         log.print("[+] ROOT_PROOF uid={d} euid={d} capeff={x} capbnd={x} kernelsu_live={} enforce={d} pool_left={d}\n", .{
