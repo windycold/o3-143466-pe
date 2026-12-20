@@ -39,7 +39,7 @@ src/uds.zig          AF_UNIX SOCK_DGRAM spray (24 socket pairs, CPU-partitioned)
 src/trigger.zig      Socket choreography: listener -> IPV6_ADDRFORM -> 64 children
 src/ksu.zig          Generic LKM loader (symbol rebinding + finit_module)
 src/kallsyms.zig     Lookup over the curated embedded symbol table
-src/kallsyms.bin     Curated ~268-symbol map (~3 KB)
+src/kallsyms.bin     Curated ~271-symbol map (~3.2 KB)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
 tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
@@ -57,7 +57,7 @@ zig build test            # Host unit tests
 zig build -Drelease=true  # Produces zig-out/bin/o3pe (aarch64 static)
 ```
 
-`src/kallsyms.bin` (~3 KB, curated in `tools/ksu_syms.txt`) is embedded at
+`src/kallsyms.bin` (~3.2 KB, curated in `tools/ksu_syms.txt`, 271 symbols) is embedded at
 compile time; only symbols imported by the supported KernelSU LKMs are kept.
 For another LKM regenerate it with
 `python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (or `--all` for the full
