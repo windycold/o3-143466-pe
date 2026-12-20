@@ -103,19 +103,23 @@ On success the log ends with:
 
 ```
 [ROOTPROOF] uid=0 euid=0 gid=0 egid=0 CapEff=ffffffffffffffff
-[+] SELINUX_PERMISSIVE enforce=0 addr=...
 [+] SECUREBITS clear: ...->0 ...
 [+] CAP_BSET: ... -> ffffffffffffffff ...
+[*] selinux permissive for LKM load (addr=...)
 [+] KSU_INPROC_FINIT ok bound=... missing=0 size=...
-[+] ROOT_PROOF uid=0 euid=0 capeff=ffffffffffffffff ... kernelsu_live=true ...
+[+] SELINUX_RESTORED enforce=1
+[+] ROOT_PROOF uid=0 euid=0 capeff=ffffffffffffffff ... kernelsu_live=true ... enforce=1 ...
 [WIN] child shell output:
 uid=0(root) gid=0(root) groups=0(root) ... context=u:r:ksu:s0
 ...
 [QUARANTINE] reason=rootproof done
 ```
 
-After KernelSU initializes, it restores `/sys/fs/selinux/enforce` to `1`. To
-switch to permissive mode afterward:
+SELinux is only made permissive immediately before `finit_module` (skipped
+when KernelSU is already live) and is restored to `/sys/fs/selinux/enforce=1`
+right after the load attempt: KernelSU does this during init, and the tool
+writes/verifies the same state via selinuxfs even on `EEXIST` or load failure.
+To switch to permissive mode afterward:
 
 ```bash
 adb shell su -c setenforce 0
@@ -178,16 +182,19 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
 5. **Privilege escalation.** Using the write primitive on the captured cred:
    - sets the four `cap_permitted` / `cap_effective` words to `0xffffffff`;
    - clears the eight uid/gid words;
-   - decrements `selinux_state.enforcing` from 1 to 0;
    - clears `cred->securebits` so a uid-0 exec retains capabilities;
    - sets `cap_bset` to all ones.
 
 6. **Load KernelSU.** The generic loader reads the LKM, resolves every strong
    `SHN_UNDEF` symbol in `.symtab` by name from `src/kallsyms.bin`, rewrites
    it to `SHN_ABS` with `link_addr + slide`, copies the patched image to a
-   memfd, and calls `finit_module`. The included `assets/ksu.ko` is the
-   official KernelSU LKM for this kernel; other symbol-compatible aarch64
-   KernelSU variants can be used by replacing `/data/local/tmp/ksu.ko`.
+   memfd, and calls `finit_module`.  Immediately before that call (and only
+   when KernelSU is not already live) `selinux_state.enforcing` is decremented
+   from 1 to 0 to pass the SELinux `kernel_load_module` check; immediately
+   after the call the tool verifies/restores `/sys/fs/selinux/enforce=1` via
+   selinuxfs (covers `EEXIST` and failed loads).  The included `assets/ksu.ko`
+   is the official KernelSU LKM for this kernel; other symbol-compatible
+   aarch64 KernelSU variants can be used by replacing `/data/local/tmp/ksu.ko`.
 
 7. **Proof and quarantine.** Forks and executes `/system/bin/sh` to print
    `id`, uid/gid, and capabilities (`[WIN]`). The process then ignores
