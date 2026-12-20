@@ -39,13 +39,15 @@ src/uds.zig          AF_UNIX SOCK_DGRAM spray (24 socket pairs, CPU-partitioned)
 src/trigger.zig      Socket choreography: listener -> IPV6_ADDRFORM -> 64 children
 src/ksu.zig          Generic LKM loader (symbol rebinding + finit_module)
 src/kallsyms.zig     Lookup over the compact target symbol table
-src/kallsyms.bin     ~9,526-symbol map (~114 KB: exports + 469 9romax + variants)
+src/kallsyms.bin     ~9,526-symbol map (~114 KB: exports + 469 9romax + LKM imports + variants)
+src/ksu_ko_imports.zig  247 strong imports of the current 9romax LKM (test fixture)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
 tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
 tools/kernel_addrs.txt      manifest: Zig constant <TAB> kernel symbol <TAB> doc
 tools/gen_kallsyms.py       generates src/kallsyms.bin
 tools/ksu_syms.txt          allow-list for KSU LKM imports
+tools/verify_ko.py          checks an LKM against src/kallsyms.bin (missing count)
 ```
 
 ## Build and Test
@@ -59,11 +61,40 @@ zig build -Drelease=true  # Produces zig-out/bin/o3pe (aarch64 static)
 
 `src/kallsyms.bin` (~114 KB, ~9,526 symbols) is embedded at compile time:
 all exported target-kernel symbols (`__ksymtab_*`) plus `tools/ksu_syms.txt`
-(the 469-symbol 9romax target table from exp61821s gc3cd730ba182 and the
-7spro reference KernelSU variant imports).  For another LKM regenerate it
+(the 469-symbol 9romax target table from exp61821s gc3cd730ba182, all 247
+imports of the current 9romax LKM, and the 7spro reference KernelSU variant
+imports).  For another LKM regenerate it
 with `python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (`--no-exports` for a
-~6 KB allow-list-only build, `--all` for the full 139,832-symbol map). If your Zig global cache must not be placed on the
+~6 KB allow-list-only build, `--all` for the full 139,832-symbol map).  Check
+coverage before pushing with `python3 tools/verify_ko.py /path/ksu.ko`.
+If your Zig global cache must not be placed on the
 system drive, set `ZIG_GLOBAL_CACHE_DIR` to a path on another drive.
+
+### LKM compatibility (currently used 9romax LKM)
+
+The module currently used on the target is
+`android17-6.18-kg5_kernelsu.ko` (510,672 bytes, sha256
+`7d40113e8b0da3807d2c7530c64b77b3ea7d0ab8db460c65fbf35edbf59fa94b`).
+It has 247 strong undefined symbols and 0 weak symbols; all 247 are in the
+embedded table (the `--no-exports` 472-entry allow-list also covers all 247):
+
+```
+$ python3 tools/verify_ko.py /path/to/android17-6.18-kg5_kernelsu.ko
+size: 510672 bytes  e_machine: 183
+name: kernelsu  vermagic: 6.18.32-4k-g47cc22554442-dirty SMP preempt mod_unload modversions aarch64
+__versions: present, size=0 bytes
+symbol table: 9526 entries, base=0xffffffc080000000
+strong undefined: 247  resolved: 247  missing: 0
+```
+
+The `6.18.32-4k-...` release prefix differs from the target
+`6.18.21-android17-5-...` release, but it does not block loading: the module
+has an empty `__versions` section and the target has `CONFIG_MODVERSIONS=y`,
+so the kernel compares only the ` SMP preempt mod_unload modversions aarch64`
+suffix, warns once per missing CRC entry and continues; all imports are
+rebound to `SHN_ABS` before `finit_module` anyway.  Expected success lines
+are `KSU_INPROC_FINIT ok bound=247 missing=0 size=510672` and
+`ROOT_PROOF ... kernelsu_live=true` (then `su` is available).
 
 ## Kernel upgrade
 
@@ -226,9 +257,11 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
    when KernelSU is not already live) `selinux_state.enforcing` is decremented
    from 1 to 0 to pass the SELinux `kernel_load_module` check; immediately
    after the call the tool verifies/restores `/sys/fs/selinux/enforce=1` via
-   selinuxfs (covers `EEXIST` and failed loads).  The included `assets/ksu.ko`
-   is the official KernelSU LKM for this kernel; other symbol-compatible
-   aarch64 KernelSU variants can be used by replacing `/data/local/tmp/ksu.ko`.
+   selinuxfs (covers `EEXIST` and failed loads).  Push the 9romax LKM
+   (`android17-6.18-kg5_kernelsu.ko`, sha256 `7d40113e…`) to
+   `/data/local/tmp/ksu.ko`; other symbol-compatible aarch64 KernelSU
+   variants can be substituted after checking them with
+   `python3 tools/verify_ko.py <module.ko>`.
 
 7. **Proof and quarantine.** Forks and executes `/system/bin/sh` to print
    `id`, uid/gid, and capabilities (`[WIN]`). The process then ignores
