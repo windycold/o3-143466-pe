@@ -39,7 +39,7 @@ src/uds.zig          AF_UNIX SOCK_DGRAM spray (24 socket pairs, CPU-partitioned)
 src/trigger.zig      Socket choreography: listener -> IPV6_ADDRFORM -> 64 children
 src/ksu.zig          Generic LKM loader (symbol rebinding + finit_module)
 src/kallsyms.zig     Lookup over the curated embedded symbol table
-src/kallsyms.bin     Curated ~268-symbol map (~3 KB; not the full 1.7 MB map)
+src/kallsyms.bin     Curated ~268-symbol map (~3 KB)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
 tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
