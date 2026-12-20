@@ -38,8 +38,8 @@ src/skb.zig          DGRAM payload builder for detection and writes
 src/uds.zig          AF_UNIX SOCK_DGRAM spray (24 socket pairs, CPU-partitioned)
 src/trigger.zig      Socket choreography: listener -> IPV6_ADDRFORM -> 64 children
 src/ksu.zig          Generic LKM loader (symbol rebinding + finit_module)
-src/kallsyms.zig     Lookup over the curated embedded symbol table
-src/kallsyms.bin     Curated ~271-symbol map (~3.2 KB)
+src/kallsyms.zig     Lookup over the compact target symbol table
+src/kallsyms.bin     ~9,526-symbol map (~114 KB: exports + 469 9romax + variants)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
 tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
@@ -57,11 +57,12 @@ zig build test            # Host unit tests
 zig build -Drelease=true  # Produces zig-out/bin/o3pe (aarch64 static)
 ```
 
-`src/kallsyms.bin` (~3.2 KB, curated in `tools/ksu_syms.txt`, 271 symbols) is embedded at
-compile time; only symbols imported by the supported KernelSU LKMs are kept.
-For another LKM regenerate it with
-`python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (or `--all` for the full
-139,832-symbol map). If your Zig global cache must not be placed on the
+`src/kallsyms.bin` (~114 KB, ~9,526 symbols) is embedded at compile time:
+all exported target-kernel symbols (`__ksymtab_*`) plus `tools/ksu_syms.txt`
+(the 469-symbol 9romax target table from exp61821s gc3cd730ba182 and the
+7spro reference KernelSU variant imports).  For another LKM regenerate it
+with `python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (`--no-exports` for a
+~6 KB allow-list-only build, `--all` for the full 139,832-symbol map). If your Zig global cache must not be placed on the
 system drive, set `ZIG_GLOBAL_CACHE_DIR` to a path on another drive.
 
 ## Kernel upgrade
@@ -218,7 +219,7 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
    - sets `cap_bset` to all ones.
 
 6. **Load KernelSU.** The generic loader reads the LKM, resolves every strong
-   `SHN_UNDEF` symbol in `.symtab` by name from the curated `src/kallsyms.bin`
+   `SHN_UNDEF` symbol in `.symtab` by name from the compact `src/kallsyms.bin`
    (regenerate with `tools/gen_kallsyms.py --ko <module.ko>` for another LKM), rewrites
    it to `SHN_ABS` with `link_addr + slide`, copies the patched image to a
    memfd, and calls `finit_module`.  Immediately before that call (and only
