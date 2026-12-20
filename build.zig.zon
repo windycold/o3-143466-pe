@@ -1,0 +1,13 @@
+.{
+    .name = .o3_143466_pe,
+    .version = "1.0.0",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0x680fd95b21f857f4,
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+    },
+}
