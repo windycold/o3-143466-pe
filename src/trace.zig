@@ -325,6 +325,12 @@ pub fn cleanup() void {
     const kp = TR ++ "/kprobe_events";
     for ([_][]const u8{ "o3pe", "irq" }) |g| {
         for ([_][]const u8{ "u6", "pcr", "pco", "sr" }) |e| {
+            // Disable each event too: setup may have enabled events through
+            // the per-event files, and deleting an enabled probe fails EBUSY.
+            var ebuf: [128]u8 = undefined;
+            if (util.bufPrintZ(&ebuf, TR ++ "/events/{s}/{s}/enable", .{ g, e })) |epath| {
+                util.writeFile(epath, "0") catch {};
+            } else |_| {}
             var lbuf: [64]u8 = undefined;
             if (util.bufPrintZ(&lbuf, "-:{s}/{s}\n", .{ g, e })) |line| {
                 util.writeAppend(kp, line) catch {};
