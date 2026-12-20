@@ -37,8 +37,8 @@ src/skb.zig          DGRAM payload builder for detection and writes
 src/uds.zig          AF_UNIX SOCK_DGRAM spray (24 socket pairs, CPU-partitioned)
 src/trigger.zig      Socket choreography: listener -> IPV6_ADDRFORM -> 64 children
 src/ksu.zig          Generic LKM loader (symbol rebinding + finit_module)
-src/kallsyms.zig     Symbol lookup over the embedded kallsyms table
-src/kallsyms.bin     Target kernel symbol table (139,832 symbols)
+src/kallsyms.zig     Lookup over the curated embedded symbol table
+src/kallsyms.bin     Curated ~268-symbol map (~3 KB; not the full 1.7 MB map)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
 ```
@@ -52,9 +52,12 @@ zig build test            # Host unit tests
 zig build -Drelease=true  # Produces zig-out/bin/o3pe (aarch64 static)
 ```
 
-`src/kallsyms.bin` is embedded at compile time. If your Zig global cache must
-not be placed on the system drive, set `ZIG_GLOBAL_CACHE_DIR` to a path on
-another drive.
+`src/kallsyms.bin` (~3 KB, curated in `tools/ksu_syms.txt`) is embedded at
+compile time; only symbols imported by the supported KernelSU LKMs are kept.
+For another LKM regenerate it with
+`python3 tools/gen_kallsyms.py --ko /path/ksu.ko` (or `--all` for the full
+139,832-symbol map). If your Zig global cache must not be placed on the
+system drive, set `ZIG_GLOBAL_CACHE_DIR` to a path on another drive.
 
 ## Usage
 
@@ -183,7 +186,8 @@ After a reboot, the LKM is unloaded, SELinux returns to Enforcing, and
    - sets `cap_bset` to all ones.
 
 6. **Load KernelSU.** The generic loader reads the LKM, resolves every strong
-   `SHN_UNDEF` symbol in `.symtab` by name from `src/kallsyms.bin`, rewrites
+   `SHN_UNDEF` symbol in `.symtab` by name from the curated `src/kallsyms.bin`
+   (regenerate with `tools/gen_kallsyms.py --ko <module.ko>` for another LKM), rewrites
    it to `SHN_ABS` with `link_addr + slide`, copies the patched image to a
    memfd, and calls `finit_module`. The included `assets/ksu.ko` is the
    official KernelSU LKM for this kernel; other symbol-compatible aarch64
