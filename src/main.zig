@@ -353,7 +353,7 @@ fn runCheck() noreturn {
     const pid = sys.fork() catch |e| dieErr("fork failed", e);
     if (pid > 0) {
         var wst: i32 = 0;
-        _ = sys.wait4(pid, &wst, 0) catch {};
+        _ = sys.wait4(pid, &wst, 0) catch sys.exitGroup(1);
         trace.cleanup();
         sys.exitGroup(waitExitCode(wst));
     }
@@ -405,7 +405,7 @@ pub fn main() void {
         // wait4 so adb shell / `tee` stays attached to the child's stderr
         // instead of closing the pipe as soon as the parent exits.
         var wst: i32 = 0;
-        _ = sys.wait4(pid, &wst, 0) catch {};
+        _ = sys.wait4(pid, &wst, 0) catch sys.exitGroup(1);
         sys.exitGroup(waitExitCode(wst));
     }
     const cred = waitCred(fork_tid) catch |e| dieErr("prepare_creds probe did not yield a cred pointer", e);
@@ -776,11 +776,11 @@ pub fn main() void {
         // also restore via selinuxfs so an EEXIST/failed load can never leave
         // the device globally permissive.
         if (enforce_changed) {
-            if ((readEnforce() catch 1) == 0) {
-                util.writeFile("/sys/fs/selinux/enforce", "1") catch |e| {
-                    log.print("[!] selinux enforce restore failed: {s}\n", .{@errorName(e)});
-                };
-            }
+            // Always attempt the write: a failed read must not be treated as
+            // "already enforcing" and leave SELinux globally permissive.
+            util.writeFile("/sys/fs/selinux/enforce", "1") catch |e| {
+                log.print("[!] selinux enforce restore failed: {s}\n", .{@errorName(e)});
+            };
             const enf_final = readEnforce() catch 99;
             if (enf_final == 1) {
                 log.print("[+] SELINUX_RESTORED enforce=1\n", .{});

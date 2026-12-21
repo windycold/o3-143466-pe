@@ -9,6 +9,7 @@ const trace = @import("trace.zig");
 
 test {
     _ = @import("kallsyms.zig");
+    _ = @import("ksu_test.zig");
 }
 
 fn putDataRecord(page: []u8, off: usize, etype: u16, pid: i32, fields_after_ent: []const u64, data_bytes: usize) usize {

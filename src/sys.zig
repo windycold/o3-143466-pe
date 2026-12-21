@@ -209,18 +209,6 @@ pub const MSG = struct {
     pub const MORE: u32 = 0x8000;
 };
 
-pub const SHUT = struct {
-    pub const RD: u32 = 0;
-    pub const WR: u32 = 1;
-    pub const RDWR: u32 = 2;
-};
-pub const POLL = struct {
-    pub const IN: i16 = 0x1;
-    pub const OUT: i16 = 0x4;
-    pub const ERR: i16 = 0x8;
-    pub const HUP: i16 = 0x10;
-};
-
 pub const F = struct {
     pub const GETFD: u32 = 1;
     pub const SETFD: u32 = 2;
@@ -230,7 +218,6 @@ pub const F = struct {
     pub const GETPIPE_SZ: u32 = 1032;
 };
 
-pub const FIONREAD: u32 = 0x541b;
 pub const RLIMIT_NOFILE: u32 = 7;
 
 pub const PROT = struct {
@@ -248,17 +235,6 @@ pub const MAP = struct {
     pub const POPULATE: u32 = 0x8000;
 };
 
-pub const MFD = struct {
-    pub const CLOEXEC: u32 = 1;
-    pub const ALLOW_SEALING: u32 = 2;
-};
-
-pub const CLOCK = struct {
-    pub const REALTIME: u32 = 0;
-    pub const MONOTONIC: u32 = 1;
-    pub const BOOTTIME: u32 = 7;
-};
-
 pub const FUTEX = struct {
     pub const WAIT: u32 = 0;
     pub const WAKE: u32 = 1;
@@ -274,33 +250,6 @@ pub const SIG = struct {
     pub const KILL: u32 = 9;
     pub const PIPE: u32 = 13;
     pub const TERM: u32 = 15;
-};
-
-pub const CLONE = struct {
-    pub const VM: u32 = 0x100;
-    pub const FS: u32 = 0x200;
-    pub const FILES: u32 = 0x400;
-    pub const SIGHAND: u32 = 0x800;
-    pub const THREAD: u32 = 0x10000;
-    pub const SYSVSEM: u32 = 0x40000;
-    pub const CHILD_CLEARTID: u32 = 0x00200000;
-    pub const CHILD_SETTID: u32 = 0x01000000;
-};
-
-pub const THREAD_FLAGS: u32 = CLONE.VM | CLONE.FS | CLONE.FILES | CLONE.SIGHAND |
-    CLONE.THREAD | CLONE.SYSVSEM | CLONE.CHILD_CLEARTID | CLONE.CHILD_SETTID;
-
-pub const SYSLOG = struct {
-    pub const READ_ALL: u32 = 3;
-    pub const READ_CLEAR: u32 = 4;
-    pub const SIZE_BUFFER: u32 = 10;
-};
-
-pub const PR = struct {
-    pub const GET_DUMPABLE: u32 = 3;
-    pub const SET_DUMPABLE: u32 = 4;
-    pub const SET_NAME: u32 = 15;
-    pub const SET_NO_NEW_PRIVS: u32 = 38;
 };
 
 // ---------------------------------------------------------------------------
@@ -324,14 +273,8 @@ pub const SockaddrIn6 = extern struct {
     scope_id: u32,
 };
 
-pub const Linger = extern struct { onoff: i32, linger: i32 };
-pub const Timeval = extern struct { sec: i64, usec: i64 };
 pub const Timespec = extern struct { sec: i64, nsec: i64 };
 pub const RLimit = extern struct { cur: u64, max: u64 };
-pub const PollFd = extern struct { fd: fd_t, events: i16, revents: i16 };
-
-/// Transport address for the error-address methods (cmsg / msg_name).
-pub const SockaddrUn = extern struct { family: u16, path: [108]u8 };
 
 /// Host-to-network byte order for 16-bit port fields (aarch64/x86 are LE).
 pub fn htons(port: u16) u16 {
@@ -352,12 +295,6 @@ pub fn sockaddrIn6(port: u16, addr: [16]u8, scope_id: u32) SockaddrIn6 {
 }
 
 pub const in6_any: [16]u8 = @splat(0);
-
-pub fn in6Loopback() [16]u8 {
-    var addr: [16]u8 = @splat(0);
-    addr[15] = 1;
-    return addr;
-}
 
 /// A pair of fds as returned by `pipe2` (a = read end, b = write end) and
 /// `socketpair` (two connected ends).
@@ -433,58 +370,8 @@ pub fn writeAll(fd: fd_t, bytes: []const u8) !void {
     }
 }
 
-/// Read until `buf` is full or EOF; returns bytes actually read.
-pub fn readAll(fd: fd_t, buf: []u8) !usize {
-    var off: usize = 0;
-    while (off < buf.len) {
-        const n = try read(fd, buf[off..]);
-        if (n == 0) break;
-        off += n;
-    }
-    return off;
-}
-
-pub fn pread(fd: fd_t, buf: []u8, offset: u64) !usize {
-    if (buf.len == 0) return 0;
-    while (true) {
-        const r = linux.syscall4(.pread64, fdArg(fd), @intFromPtr(buf.ptr), buf.len, offset);
-        const e = linux.errno(r);
-        switch (e) {
-            .SUCCESS => return r,
-            .INTR => continue,
-            else => {
-                return errnoToError(e);
-            },
-        }
-    }
-}
-
-pub fn pwrite(fd: fd_t, buf: []const u8, offset: u64) !usize {
-    if (buf.len == 0) return 0;
-    while (true) {
-        const r = linux.syscall4(.pwrite64, fdArg(fd), @intFromPtr(buf.ptr), buf.len, offset);
-        const e = linux.errno(r);
-        switch (e) {
-            .SUCCESS => return r,
-            .INTR => continue,
-            else => {
-                return errnoToError(e);
-            },
-        }
-    }
-}
-
 pub fn lseek(fd: fd_t, offset: i64, whence: u32) !u64 {
     const r = try check(linux.syscall3(.lseek, fdArg(fd), @bitCast(offset), whence));
-    return @intCast(r);
-}
-
-pub fn ftruncate(fd: fd_t, length: u64) !void {
-    _ = try check(linux.syscall2(.ftruncate, fdArg(fd), length));
-}
-
-pub fn dup(fd: fd_t) !fd_t {
-    const r = try check(linux.syscall1(.dup, fdArg(fd)));
     return @intCast(r);
 }
 
@@ -511,39 +398,6 @@ pub fn memfdCreate(name: [*:0]const u8, flags: u32) !fd_t {
 pub fn finitModule(fd: fd_t, params: ?[*:0]const u8, flags: u32) !void {
     const p: usize = if (params) |x| @intFromPtr(x) else 0;
     _ = try check(linux.syscall3(.finit_module, fdArg(fd), p, flags));
-}
-
-pub fn mkdir(path: [*:0]const u8, mode: u32) !void {
-    _ = try check(linux.syscall3(.mkdirat, fdArg(AT_FDCWD), @intFromPtr(path), mode));
-}
-
-pub fn unlink(path: [*:0]const u8) !void {
-    _ = try check(linux.syscall3(.unlinkat, fdArg(AT_FDCWD), @intFromPtr(path), 0));
-}
-
-pub fn ioctl(fd: fd_t, request: u32, arg: usize) !usize {
-    return check(linux.syscall3(.ioctl, fdArg(fd), request, arg));
-}
-
-pub fn fcntl(fd: fd_t, cmd: u32, arg: usize) !usize {
-    return check(linux.syscall3(.fcntl, fdArg(fd), cmd, arg));
-}
-
-/// Number of bytes readable without blocking (FIONREAD).
-pub fn fionread(fd: fd_t) !i32 {
-    var v: i32 = 0;
-    _ = try check(linux.syscall3(.ioctl, fdArg(fd), FIONREAD, @intFromPtr(&v)));
-    return v;
-}
-
-pub fn fgetPipeSize(fd: fd_t) !i32 {
-    const r = try check(linux.syscall3(.fcntl, fdArg(fd), F.GETPIPE_SZ, 0));
-    return @intCast(r);
-}
-
-pub fn fsetPipeSize(fd: fd_t, size: u32) !i32 {
-    const r = try check(linux.syscall3(.fcntl, fdArg(fd), F.SETPIPE_SZ, size));
-    return @intCast(r);
 }
 
 /// prlimit64(pid=0) query for the calling process.
@@ -605,13 +459,6 @@ pub fn getsockname(fd: fd_t) !Sockaddr {
     return sa;
 }
 
-pub fn getpeername(fd: fd_t) !Sockaddr {
-    var sa = Sockaddr{ .family = 0, .data = @splat(0) };
-    var len: u32 = @sizeOf(Sockaddr);
-    _ = try check(linux.syscall3(.getpeername, fdArg(fd), @intFromPtr(&sa), @intFromPtr(&len)));
-    return sa;
-}
-
 /// `value` is a pointer to the option value (e.g. `&val` for an i32).
 pub fn setsockopt(fd: fd_t, level: u32, opt: u32, value: anytype) !void {
     const T = @TypeOf(value.*);
@@ -621,24 +468,6 @@ pub fn setsockopt(fd: fd_t, level: u32, opt: u32, value: anytype) !void {
 pub fn setsockoptInt(fd: fd_t, level: u32, opt: u32, value: i32) !void {
     var v = value;
     return setsockopt(fd, level, opt, &v);
-}
-
-/// Reads an integer socket option into a slice `buf`; returns actual length.
-pub fn getsockopt(fd: fd_t, level: u32, opt: u32, buf: []u8) !u32 {
-    var len: u32 = @intCast(buf.len);
-    _ = try check(linux.syscall5(.getsockopt, fdArg(fd), level, opt, @intFromPtr(buf.ptr), @intFromPtr(&len)));
-    return len;
-}
-
-pub fn getsockoptInt(fd: fd_t, level: u32, opt: u32) !i32 {
-    var v: i32 = 0;
-    const n = try getsockopt(fd, level, opt, @as([*]u8, @ptrCast(&v))[0..@sizeOf(i32)]);
-    if (n != @sizeOf(i32)) return error.Unexpected;
-    return v;
-}
-
-pub fn shutdown(fd: fd_t, how: u32) !void {
-    _ = try check(linux.syscall2(.shutdown, fdArg(fd), how));
 }
 
 /// aarch64 has no `send`/`recv` syscalls; these wrap `sendto`/`recvfrom`
@@ -679,10 +508,6 @@ pub fn munmap(mapping: []align(page_align) u8) !void {
     _ = try check(linux.syscall2(.munmap, @intFromPtr(mapping.ptr), mapping.len));
 }
 
-pub fn mprotect(mapping: []align(page_align) const u8, prot: u32) !void {
-    _ = try check(linux.syscall3(.mprotect, @intFromPtr(mapping.ptr), mapping.len, prot));
-}
-
 // ---------------------------------------------------------------------------
 // Process / info / scheduling
 // ---------------------------------------------------------------------------
@@ -711,10 +536,6 @@ pub fn gettid() fd_t {
     return @intCast(linux.syscall0(.gettid));
 }
 
-pub fn schedYield() void {
-    _ = linux.syscall0(.sched_yield);
-}
-
 /// Pin the calling thread to a single CPU (0-based).
 pub fn schedSetAffinity(pid: fd_t, cpu: u32) !void {
     var mask: u64 = @as(u64, 1) << @intCast(cpu & 63);
@@ -728,39 +549,13 @@ pub fn schedGetAffinity(pid: fd_t) !u64 {
     return mask;
 }
 
-pub fn kill(pid: fd_t, sig: u32) !void {
-    _ = try check(linux.syscall2(.kill, fdArg(pid), sig));
-}
-
-pub fn tgkill(tgid: fd_t, tid: fd_t, sig: u32) !void {
-    _ = try check(linux.syscall3(.tgkill, fdArg(tgid), fdArg(tid), sig));
-}
-
 pub fn prctl(option: u32, a2: usize, a3: usize, a4: usize, a5: usize) !usize {
     return check(linux.syscall5(.prctl, option, a2, a3, a4, a5));
-}
-
-/// Set the calling thread's comm name (max 15 bytes, truncated silently).
-pub fn setThreadName(name: []const u8) void {
-    var buf: [16]u8 = @splat(0);
-    const n = @min(name.len, buf.len - 1);
-    @memcpy(buf[0..n], name[0..n]);
-    _ = linux.syscall5(.prctl, PR.SET_NAME, @intFromPtr(&buf), 0, 0, 0);
 }
 
 pub fn exitGroup(code: u8) noreturn {
     _ = linux.syscall1(.exit_group, code);
     unreachable;
-}
-
-pub fn clockGettimeMs(clock_id: u32) !i64 {
-    var ts: Timespec = undefined;
-    _ = try check(linux.syscall2(.clock_gettime, clock_id, @intFromPtr(&ts)));
-    return ts.sec * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
-
-pub fn monotonicMs() !i64 {
-    return clockGettimeMs(CLOCK.MONOTONIC);
 }
 
 /// Sleep `ms` milliseconds; retries on EINTR (the kernel leaves the remaining
@@ -809,34 +604,9 @@ pub fn ignoreSigpipe() !void {
     _ = try check(linux.syscall4(.rt_sigaction, SIG.PIPE, @intFromPtr(&act), 0, 8));
 }
 
-/// Equivalent of `syslog(2, type, buf, len)` for kmsg reads; `action` is one
-/// of `SYSLOG.*`.
-pub fn syslog(action: u32, buf: []u8) !usize {
-    const r = try check(linux.syscall3(.syslog, action, @intFromPtr(buf.ptr), buf.len));
-    return r;
-}
-
-pub fn syslogReadAll(buf: []u8) !usize {
-    return syslog(SYSLOG.READ_ALL, buf);
-}
-
 // ---------------------------------------------------------------------------
-// poll / futex
+// futex
 // ---------------------------------------------------------------------------
-
-/// `ppoll`; timeout < 0 waits forever.  Returns number of ready fds.
-pub fn poll(fds: []PollFd, timeout_ms: i32) !usize {
-    var ts: Timespec = undefined;
-    const ts_ptr: usize = if (timeout_ms < 0) 0 else blk: {
-        ts = .{
-            .sec = @divTrunc(timeout_ms, 1000),
-            .nsec = @mod(timeout_ms, 1000) * 1_000_000,
-        };
-        break :blk @intFromPtr(&ts);
-    };
-    const r = try check(linux.syscall5(.ppoll, @intFromPtr(fds.ptr), fds.len, ts_ptr, 0, 8));
-    return r;
-}
 
 /// Wait on `*word == expected` up to `timeout_ms` (negative waits forever).
 /// Errors: `WouldBlock` if `*word != expected`, `TimedOut` on timeout.
@@ -852,67 +622,8 @@ pub fn futexWait(word: *u32, expected: u32, timeout_ms: i32) !void {
     _ = try check(linux.syscall6(.futex, @intFromPtr(word), FUTEX.WAIT_PRIVATE, expected, ts_ptr, 0, 0));
 }
 
-/// Wake up to `count` waiters on `word`; returns the number woken.
-pub fn futexWake(word: *u32, count: u32) !u32 {
-    const r = try check(linux.syscall6(.futex, @intFromPtr(word), FUTEX.WAKE_PRIVATE, count, 0, 0, 0));
-    return @intCast(r);
-}
-
 // ---------------------------------------------------------------------------
-// Threads (clone + mmap stack + futex join)
-// ---------------------------------------------------------------------------
-
-pub const Thread = struct {
-    tid: fd_t,
-    stack: []align(page_align) u8,
-    /// Word the kernel clears and futex-wakes on thread exit (CLONE_CHILD_CLEARTID).
-    ctid: *i32,
-};
-
-const THREAD_STACK: usize = 512 * 1024;
-
-/// Spawn a thread running `func(arg)`.  The caller must `join(t, ...)` before
-/// any argument structure referenced by `arg` goes out of scope.
-pub fn spawn(func: *const fn (arg: usize) callconv(.c) u8, arg: usize) !Thread {
-    const stack = try mmap(THREAD_STACK, PROT.READ | PROT.WRITE, MAP.PRIVATE | MAP.ANONYMOUS, -1, 0);
-    errdefer munmap(stack) catch {};
-
-    const base: [*]u8 = stack.ptr;
-    const ctid: *i32 = @ptrCast(@alignCast(base));
-    // Non-zero "still running" sentinel.  CLONE_CHILD_CLEARTID makes the
-    // kernel store 0 here and futex-wake on exit, so setting this to 1 (not
-    // the child tid) closes the race where join() observes 0 before the
-    // child has even been scheduled to write CLONE_CHILD_SETTID.
-    ctid.* = 1;
-
-    const top = @intFromPtr(base) + stack.len;
-    const r = linux.clone(func, top, THREAD_FLAGS, arg, null, 0, ctid);
-    const e = linux.errno(r);
-    if (e != .SUCCESS) {
-        return errnoToError(e);
-    }
-    return .{ .tid = @intCast(r), .stack = stack, .ctid = ctid };
-}
-
-/// Wait for the thread's ctid to clear (kernel does this on exit), then unmap
-/// its stack.  Returns false if `timeout_ms` elapsed (the stack is then kept
-/// mapped on purpose, because the thread may still be using it).
-pub fn join(t: Thread, timeout_ms: i64) bool {
-    var waited: i64 = 0;
-    const w: *u32 = @ptrCast(t.ctid);
-    while (true) {
-        const cur = @atomicLoad(i32, t.ctid, .acquire);
-        if (cur == 0) break;
-        futexWait(w, @intCast(cur), 10) catch {};
-        waited += 10;
-        if (waited >= timeout_ms) return false;
-    }
-    munmap(t.stack) catch {};
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// Process creation / exec (added for the 143466 chain)
+// Process creation / exec
 // ---------------------------------------------------------------------------
 
 pub const SIG_CHLD: u32 = 17;
@@ -931,9 +642,17 @@ pub fn execve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:
     return error.Unexpected;
 }
 
-/// `wait4(pid, status, options, NULL)`.
+/// `wait4(pid, status, options, NULL)`; retries EINTR so a transient signal
+/// can never be mistaken for the child having exited.
 pub fn wait4(pid: fd_t, status: ?*i32, options: u32) !fd_t {
     const sp: usize = if (status) |p| @intFromPtr(p) else 0;
-    const r = try check(linux.syscall4(.wait4, fdArg(pid), sp, options, 0));
-    return @intCast(r);
+    while (true) {
+        const r = linux.syscall4(.wait4, fdArg(pid), sp, options, 0);
+        const e = linux.errno(r);
+        switch (e) {
+            .SUCCESS => return @intCast(r),
+            .INTR => continue,
+            else => return errnoToError(e),
+        }
+    }
 }

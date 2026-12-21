@@ -43,6 +43,7 @@ src/kallsyms.bin     ~9,526-symbol map (~114 KB: exports + 469 9romax + LKM impo
 src/ksu_ko_imports.zig  247 strong imports of the current 9romax LKM (test fixture)
 src/main.zig         Entry point and exploit orchestration
 src/x466_test.zig    Host unit tests
+src/ksu_test.zig     LKM symbol-rebinding / ELF bounds host tests
 tools/gen_kernel_addrs.py   generates src/kernel_addrs.zig
 tools/kernel_addrs.txt      manifest: Zig constant <TAB> kernel symbol <TAB> doc
 tools/gen_kallsyms.py       generates src/kallsyms.bin

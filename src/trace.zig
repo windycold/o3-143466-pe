@@ -77,11 +77,21 @@ fn readU64(b: []const u8, off: usize) u64 {
 
 fn removeProbes(grp: []const u8) void {
     // Best-effort cleanup: removing a probe that was never installed is an
-    // expected failure, and cleanup must still try every probe name.
+    // expected failure, and cleanup must still try every probe name.  Disable
+    // the group and each event first, otherwise deleting an enabled probe
+    // returns -EBUSY and stale probes keep firing into the ring buffer.
+    var gbuf: [96]u8 = undefined;
+    if (util.bufPrintZ(&gbuf, TR ++ "/events/{s}/enable", .{grp})) |gp| {
+        util.writeFile(gp, "0") catch {};
+    } else |_| {}
     const kp = TR ++ "/kprobe_events";
     for ([_][]const u8{ "u6", "pcr", "pco", "sr" }) |e| {
+        var ebuf: [128]u8 = undefined;
+        if (util.bufPrintZ(&ebuf, TR ++ "/events/{s}/{s}/enable", .{ grp, e })) |ep| {
+            util.writeFile(ep, "0") catch {};
+        } else |_| {}
         var buf: [64]u8 = undefined;
-        const z = util.bufPrintZ(&buf, "-:{s}/{s}\n", .{ grp, e }) catch return;
+        const z = util.bufPrintZ(&buf, "-:{s}/{s}\n", .{ grp, e }) catch continue;
         util.writeAppend(kp, z) catch {};
     }
 }
@@ -249,11 +259,13 @@ fn handleRecord(rec: []const u8, cpu: u8, d: *Drain) void {
 pub fn parsePages(buf: []const u8, cpu: u8, d: *Drain) void {
     var base: usize = 0;
     while (base + 4096 <= buf.len) : (base += 4096) {
-        const commit: usize = @intCast(readU64(buf, base + 8));
-        if (commit == 0) continue;
+        const commit_u64 = readU64(buf, base + 8);
+        if (commit_u64 == 0) continue;
+        // ftrace commits at most one header (16 bytes) less than the page;
+        // clamp before casting so corrupt/padded data cannot wrap `start+commit`.
+        const commit: usize = @intCast(@min(commit_u64, 4096 - 16));
         const start = base + 16;
-        var end = start + commit;
-        if (end > base + 4096) end = base + 4096;
+        const end = start + commit;
         var o: usize = start;
         while (o + 4 <= end) {
             const hdr = readU32(buf, o);
@@ -314,29 +326,10 @@ pub fn rearm() void {
 /// up as idle battery drain.  Best-effort; must never fail or block cleanup.
 pub fn cleanup() void {
     util.writeFile(TR ++ "/tracing_on", "0") catch {};
-    // The probes live in `o3pe` normally, or `irq` when the dedicated group
+    // Probes live in `o3pe` normally, or `irq` when the dedicated group
     // could not be enabled; clean both so no leftovers survive.
-    for ([_][]const u8{ "o3pe", "irq" }) |g| {
-        var pbuf: [128]u8 = undefined;
-        if (util.bufPrintZ(&pbuf, TR ++ "/events/{s}/enable", .{g})) |path| {
-            util.writeFile(path, "0") catch {};
-        } else |_| {}
-    }
-    const kp = TR ++ "/kprobe_events";
-    for ([_][]const u8{ "o3pe", "irq" }) |g| {
-        for ([_][]const u8{ "u6", "pcr", "pco", "sr" }) |e| {
-            // Disable each event too: setup may have enabled events through
-            // the per-event files, and deleting an enabled probe fails EBUSY.
-            var ebuf: [128]u8 = undefined;
-            if (util.bufPrintZ(&ebuf, TR ++ "/events/{s}/{s}/enable", .{ g, e })) |epath| {
-                util.writeFile(epath, "0") catch {};
-            } else |_| {}
-            var lbuf: [64]u8 = undefined;
-            if (util.bufPrintZ(&lbuf, "-:{s}/{s}\n", .{ g, e })) |line| {
-                util.writeAppend(kp, line) catch {};
-            } else |_| {}
-        }
-    }
+    removeProbes("o3pe");
+    removeProbes("irq");
     util.writeFile(TR ++ "/buffer_size_kb", "1") catch {};
     util.writeFile(TR ++ "/trace", "\n") catch {};
 }
