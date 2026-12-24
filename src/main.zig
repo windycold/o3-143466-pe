@@ -412,6 +412,24 @@ pub fn main() void {
         log.print("\n", .{});
     }
 
+    // Raw trace buffers are read only for CPUs 0..3; pin to the first allowed
+    // one before the probe selftest so our records cannot land in a per-CPU
+    // buffer that `trace.drain` never reads.
+    const pre_aff = sys.schedGetAffinity(0) catch 0;
+    log.print("[i] affinity mask={x}\n", .{pre_aff});
+    {
+        var pc: u32 = 0;
+        while (pc < 4) : (pc += 1) {
+            if ((pre_aff & (@as(u64, 1) << @intCast(pc))) != 0) {
+                sys.schedSetAffinity(0, pc) catch |e| {
+                    log.print("[!] sched_setaffinity({d}) failed: {s}\n", .{ pc, @errorName(e) });
+                };
+                log.print("[i] pinned for selftest cpu={d}\n", .{pc});
+                break;
+            }
+        }
+    }
+
     if (is_check) runCheck();
 
     // ---- 1. tracefs ----

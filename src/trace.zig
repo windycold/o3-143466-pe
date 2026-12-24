@@ -191,6 +191,47 @@ pub fn setup() !void {
     log.print("[*] trace ready: group={s} ids(u6={d} pcr={d} pco={d} sr={d})\n", .{
         group(), g_id_u6, g_id_pcr, g_id_pco, g_id_sr,
     });
+    diagnose();
+}
+
+/// Print the tracefs state relevant to selftest failures: current SELinux
+/// context, control values and whether the per-CPU raw pipes can be opened.
+/// Logging only; never fails setup.
+pub fn diagnose() void {
+    var buf: [256]u8 = undefined;
+    if (util.readFile("/proc/self/attr/current", &buf)) |n| {
+        log.print("[i] trace diag: selinux={s}\n", .{std.mem.trim(u8, buf[0..n], " \r\n")});
+    } else |e| {
+        log.print("[!] trace diag: selinux read failed: {s}\n", .{@errorName(e)});
+    }
+    if (util.readFile(TR ++ "/tracing_on", &buf)) |n| {
+        log.print("[i] trace diag: tracing_on={s}", .{std.mem.trim(u8, buf[0..n], " \r\n")});
+    } else |e| {
+        log.print("[!] trace diag: tracing_on read failed: {s}", .{@errorName(e)});
+    }
+    const grp = group();
+    for ([_][]const u8{ "u6", "pcr", "pco", "sr" }) |e| {
+        var pb: [160]u8 = undefined;
+        if (util.bufPrintZ(&pb, TR ++ "/events/{s}/{s}/enable", .{ grp, e })) |path| {
+            if (util.readFile(path, &buf)) |n| {
+                log.print(" {s}={s}", .{ e, std.mem.trim(u8, buf[0..n], " \r\n") });
+            } else |err| {
+                log.print(" {s}=err({s})", .{ e, @errorName(err) });
+            }
+        } else |_| {}
+    }
+    log.print("\n", .{});
+    var cpu: usize = 0;
+    while (cpu < CPU_MAX) : (cpu += 1) {
+        var pb: [128]u8 = undefined;
+        const path = util.bufPrintZ(&pb, TR ++ "/per_cpu/cpu{d}/trace_pipe_raw", .{cpu}) catch continue;
+        if (sys.open(path, sys.O.RDONLY | sys.O.NONBLOCK | sys.O.CLOEXEC, 0)) |fd| {
+            log.print("[i] trace diag: raw_cpu{d}=open\n", .{cpu});
+            sys.closeFd(fd);
+        } else |err| {
+            log.print("[!] trace diag: raw_cpu{d} open failed: {s}\n", .{ cpu, @errorName(err) });
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
