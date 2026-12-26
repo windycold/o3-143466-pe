@@ -1,6 +1,7 @@
 //! Thin aarch64 Linux syscall layer for the CVE-2026-143466 research.
 //!
-//! Zig 0.17.1, no libc, raw svc via `std.os.linux.syscallN`.
+//! Zig 0.17.1, no libc; std.os.linux / std.posix wrappers (raw syscall only
+//! for operations the standard library does not wrap, e.g. finit_module).
 //!
 //! Style rules (Zig-native, not C):
 //!   * Fallible calls return `SysError!T`; there is no `-1` in-band error.
@@ -314,7 +315,7 @@ pub const FdPair = struct {
 
 /// Best-effort close; the fd is invalid afterwards either way.
 pub fn closeFd(fd: fd_t) void {
-    _ = linux.syscall1(.close, fdArg(fd));
+    _ = linux.close(fd);
 }
 
 pub fn open(path: [*:0]const u8, flags: u32, mode: u32) !fd_t {
@@ -322,7 +323,7 @@ pub fn open(path: [*:0]const u8, flags: u32, mode: u32) !fd_t {
 }
 
 pub fn openat(dirfd: fd_t, path: [*:0]const u8, flags: u32, mode: u32) !fd_t {
-    const r = try check(linux.syscall4(.openat, fdArg(dirfd), @intFromPtr(path), flags, mode));
+    const r = try check(linux.openat(dirfd, path, @bitCast(flags), mode));
     return @intCast(r);
 }
 
@@ -330,14 +331,12 @@ pub fn openat(dirfd: fd_t, path: [*:0]const u8, flags: u32, mode: u32) !fd_t {
 pub fn read(fd: fd_t, buf: []u8) !usize {
     if (buf.len == 0) return 0;
     while (true) {
-        const r = linux.syscall3(.read, fdArg(fd), @intFromPtr(buf.ptr), buf.len);
+        const r = linux.read(fd, buf.ptr, buf.len);
         const e = linux.errno(r);
         switch (e) {
             .SUCCESS => return r,
             .INTR => continue,
-            else => {
-                return errnoToError(e);
-            },
+            else => return errnoToError(e),
         }
     }
 }
@@ -348,14 +347,12 @@ pub fn read(fd: fd_t, buf: []u8) !usize {
 pub fn write(fd: fd_t, buf: []const u8) !usize {
     if (buf.len == 0) return 0;
     while (true) {
-        const r = linux.syscall3(.write, fdArg(fd), @intFromPtr(buf.ptr), buf.len);
+        const r = linux.write(fd, buf.ptr, buf.len);
         const e = linux.errno(r);
         switch (e) {
             .SUCCESS => return r,
             .INTR => continue,
-            else => {
-                return errnoToError(e);
-            },
+            else => return errnoToError(e),
         }
     }
 }
@@ -371,14 +368,14 @@ pub fn writeAll(fd: fd_t, bytes: []const u8) !void {
 }
 
 pub fn lseek(fd: fd_t, offset: i64, whence: u32) !u64 {
-    const r = try check(linux.syscall3(.lseek, fdArg(fd), @bitCast(offset), whence));
+    const r = try check(linux.lseek(fd, offset, whence));
     return @intCast(r);
 }
 
 /// POSIX `dup2` semantics; uses `dup3` since aarch64 has no `dup2`.
 pub fn dup2(old_fd: fd_t, new_fd: fd_t) !fd_t {
     if (old_fd == new_fd) return old_fd;
-    const r = try check(linux.syscall3(.dup3, fdArg(old_fd), fdArg(new_fd), 0));
+    const r = try check(linux.dup3(old_fd, new_fd, 0));
     return @intCast(r);
 }
 
@@ -386,29 +383,32 @@ pub fn dup2(old_fd: fd_t, new_fd: fd_t) !fd_t {
 /// Returns `{ .a = read end, .b = write end }`.
 pub fn pipe2(flags: u32) !FdPair {
     var fds: [2]fd_t = undefined;
-    _ = try check(linux.syscall2(.pipe2, @intFromPtr(&fds), flags));
+    _ = try check(linux.pipe2(&fds, @bitCast(flags)));
     return .{ .a = fds[0], .b = fds[1] };
 }
 
 pub fn memfdCreate(name: [*:0]const u8, flags: u32) !fd_t {
-    const r = try check(linux.syscall2(.memfd_create, @intFromPtr(name), flags));
+    const r = try check(linux.memfd_create(name, flags));
     return @intCast(r);
 }
 
 pub fn finitModule(fd: fd_t, params: ?[*:0]const u8, flags: u32) !void {
+    // std.os.linux has no finit_module wrapper; this is one of the few
+    // operations that must stay a direct syscall.
     const p: usize = if (params) |x| @intFromPtr(x) else 0;
-    _ = try check(linux.syscall3(.finit_module, fdArg(fd), p, flags));
+    _ = try check(linux.syscall3(.finit_module, @as(u32, @bitCast(fd)), p, flags));
 }
 
 /// prlimit64(pid=0) query for the calling process.
 pub fn getrlimit(resource: u32) !RLimit {
-    var lim: RLimit = undefined;
-    _ = try check(linux.syscall4(.prlimit64, 0, resource, 0, @intFromPtr(&lim)));
-    return lim;
+    var lim: linux.rlimit = undefined;
+    _ = try check(linux.getrlimit(@enumFromInt(resource), &lim));
+    return .{ .cur = lim.cur, .max = lim.max };
 }
 
 pub fn setrlimit(resource: u32, lim: RLimit) !void {
-    _ = try check(linux.syscall4(.prlimit64, 0, resource, @intFromPtr(&lim), 0));
+    var rl = linux.rlimit{ .cur = lim.cur, .max = lim.max };
+    _ = try check(linux.setrlimit(@enumFromInt(resource), &rl));
 }
 
 // ---------------------------------------------------------------------------
@@ -416,24 +416,24 @@ pub fn setrlimit(resource: u32, lim: RLimit) !void {
 // ---------------------------------------------------------------------------
 
 pub fn socket(domain: u32, socket_type: u32, protocol: u32) !fd_t {
-    const r = try check(linux.syscall3(.socket, domain, socket_type, protocol));
+    const r = try check(linux.socket(domain, socket_type, protocol));
     return @intCast(r);
 }
 
 pub fn socketpair(domain: u32, socket_type: u32, protocol: u32) !FdPair {
     var fds: [2]fd_t = undefined;
-    _ = try check(linux.syscall4(.socketpair, domain, socket_type, protocol, @intFromPtr(&fds)));
+    _ = try check(linux.socketpair(domain, socket_type, protocol, &fds));
     return .{ .a = fds[0], .b = fds[1] };
 }
 
 /// `addr` is a pointer to a `Sockaddr` / `SockaddrIn` / `SockaddrIn6`.
 pub fn bind(fd: fd_t, addr: anytype) !void {
     const T = @TypeOf(addr.*);
-    _ = try check(linux.syscall3(.bind, fdArg(fd), @intFromPtr(addr), @sizeOf(T)));
+    _ = try check(linux.bind(fd, @ptrCast(addr), @sizeOf(T)));
 }
 
 pub fn listen(fd: fd_t, backlog: u32) !void {
-    _ = try check(linux.syscall2(.listen, fdArg(fd), backlog));
+    _ = try check(linux.listen(fd, backlog));
 }
 
 pub fn accept(fd: fd_t) !fd_t {
@@ -441,28 +441,28 @@ pub fn accept(fd: fd_t) !fd_t {
 }
 
 pub fn accept4(fd: fd_t, flags: u32) !fd_t {
-    const r = try check(linux.syscall4(.accept4, fdArg(fd), 0, 0, flags));
+    const r = try check(linux.accept4(fd, null, null, flags));
     return @intCast(r);
 }
 
 /// `addr` is a pointer to a `Sockaddr` / `SockaddrIn` / `SockaddrIn6`.
 pub fn connect(fd: fd_t, addr: anytype) !void {
     const T = @TypeOf(addr.*);
-    _ = try check(linux.syscall3(.connect, fdArg(fd), @intFromPtr(addr), @sizeOf(T)));
+    _ = try check(linux.connect(fd, @ptrCast(addr), @sizeOf(T)));
 }
 
 /// Returns the bound local address (full 128-byte storage; inspect `family`).
 pub fn getsockname(fd: fd_t) !Sockaddr {
     var sa = Sockaddr{ .family = 0, .data = @splat(0) };
-    var len: u32 = @sizeOf(Sockaddr);
-    _ = try check(linux.syscall3(.getsockname, fdArg(fd), @intFromPtr(&sa), @intFromPtr(&len)));
+    var len: linux.socklen_t = @sizeOf(Sockaddr);
+    _ = try check(linux.getsockname(fd, @ptrCast(&sa), &len));
     return sa;
 }
 
 /// `value` is a pointer to the option value (e.g. `&val` for an i32).
 pub fn setsockopt(fd: fd_t, level: u32, opt: u32, value: anytype) !void {
     const T = @TypeOf(value.*);
-    _ = try check(linux.syscall5(.setsockopt, fdArg(fd), level, opt, @intFromPtr(value), @sizeOf(T)));
+    _ = try check(linux.setsockopt(fd, @intCast(level), opt, @ptrCast(value), @sizeOf(T)));
 }
 
 pub fn setsockoptInt(fd: fd_t, level: u32, opt: u32, value: i32) !void {
@@ -477,9 +477,8 @@ pub fn send(fd: fd_t, buf: []const u8, flags: u32) !usize {
 }
 
 pub fn sendto(fd: fd_t, buf: []const u8, flags: u32, addr: ?*const anyopaque, addrlen: u32) !usize {
-    const ap: usize = if (addr) |p| @intFromPtr(p) else 0;
-    const r = try check(linux.syscall6(.sendto, fdArg(fd), @intFromPtr(buf.ptr), buf.len, flags, ap, addrlen));
-    return r;
+    const ap: ?*const linux.sockaddr = if (addr) |p| @ptrCast(@alignCast(p)) else null;
+    return check(linux.sendto(fd, buf.ptr, buf.len, flags, ap, addrlen));
 }
 
 pub fn recv(fd: fd_t, buf: []u8, flags: u32) !usize {
@@ -487,10 +486,8 @@ pub fn recv(fd: fd_t, buf: []u8, flags: u32) !usize {
 }
 
 pub fn recvfrom(fd: fd_t, buf: []u8, flags: u32, addr: ?*Sockaddr, addrlen: ?*u32) !usize {
-    const ap: usize = if (addr) |p| @intFromPtr(p) else 0;
-    const lp: usize = if (addrlen) |p| @intFromPtr(p) else 0;
-    const r = try check(linux.syscall6(.recvfrom, fdArg(fd), @intFromPtr(buf.ptr), buf.len, flags, ap, lp));
-    return r;
+    const ap: ?*linux.sockaddr = if (addr) |p| @ptrCast(p) else null;
+    return check(linux.recvfrom(fd, buf.ptr, buf.len, flags, ap, addrlen));
 }
 
 // ---------------------------------------------------------------------------
@@ -500,12 +497,12 @@ pub fn recvfrom(fd: fd_t, buf: []u8, flags: u32, addr: ?*Sockaddr, addrlen: ?*u3
 /// Anonymous/file `mmap`; returns a page-aligned slice on success.
 pub fn mmap(length: usize, prot: u32, flags: u32, fd: fd_t, offset: usize) ![]align(page_align) u8 {
     if (length == 0) return error.InvalidArgument;
-    const r = try check(linux.syscall6(.mmap, 0, length, prot, flags, fdArg(fd), offset));
+    const r = try check(linux.mmap(null, length, @bitCast(prot), @bitCast(flags), fd, @intCast(offset)));
     return @as([*]align(page_align) u8, @ptrFromInt(r))[0..length];
 }
 
 pub fn munmap(mapping: []align(page_align) u8) !void {
-    _ = try check(linux.syscall2(.munmap, @intFromPtr(mapping.ptr), mapping.len));
+    std.posix.munmap(mapping);
 }
 
 // ---------------------------------------------------------------------------
@@ -513,95 +510,86 @@ pub fn munmap(mapping: []align(page_align) u8) !void {
 // ---------------------------------------------------------------------------
 
 pub fn getuid() u32 {
-    return @intCast(linux.syscall0(.getuid));
+    return linux.getuid();
 }
 
 pub fn geteuid() u32 {
-    return @intCast(linux.syscall0(.geteuid));
+    return linux.geteuid();
 }
 
 pub fn getgid() u32 {
-    return @intCast(linux.syscall0(.getgid));
+    return linux.getgid();
 }
 
 pub fn getegid() u32 {
-    return @intCast(linux.syscall0(.getegid));
+    return linux.getegid();
 }
 
 pub fn getpid() fd_t {
-    return @intCast(linux.syscall0(.getpid));
+    return linux.getpid();
 }
 
 pub fn gettid() fd_t {
-    return @intCast(linux.syscall0(.gettid));
+    return linux.gettid();
 }
 
 /// Pin the calling thread to a single CPU (0-based).
 pub fn schedSetAffinity(pid: fd_t, cpu: u32) !void {
-    var mask: u64 = @as(u64, 1) << @intCast(cpu & 63);
-    _ = try check(linux.syscall3(.sched_setaffinity, fdArg(pid), @sizeOf(u64), @intFromPtr(&mask)));
+    var set: linux.cpu_set_t = @splat(0);
+    set[0] = @as(u64, 1) << @intCast(cpu & 63);
+    linux.sched_setaffinity(pid, &set) catch return error.Unexpected;
 }
 
 /// Bitmask of CPUs the thread may run on (`pid = 0` = calling thread).
 pub fn schedGetAffinity(pid: fd_t) !u64 {
-    var mask: u64 = 0;
-    _ = try check(linux.syscall3(.sched_getaffinity, fdArg(pid), @sizeOf(u64), @intFromPtr(&mask)));
-    return mask;
+    const set = std.posix.sched_getaffinity(pid) catch |err| switch (err) {
+        error.PermissionDenied => return error.PermissionDenied,
+        error.Unexpected => return error.Unexpected,
+    };
+    return set[0];
 }
 
 pub fn prctl(option: u32, a2: usize, a3: usize, a4: usize, a5: usize) !usize {
-    return check(linux.syscall5(.prctl, option, a2, a3, a4, a5));
+    return check(linux.prctl(@intCast(option), a2, a3, a4, a5));
 }
 
 pub fn exitGroup(code: u8) noreturn {
-    _ = linux.syscall1(.exit_group, code);
-    unreachable;
+    linux.exit_group(@intCast(code));
 }
 
 /// Sleep `ms` milliseconds; retries on EINTR (the kernel leaves the remaining
 /// time in `req`).
 pub fn sleepMs(ms: i64) !void {
     if (ms <= 0) return;
-    var req = Timespec{
+    var req = linux.timespec{
         .sec = @divTrunc(ms, 1000),
         .nsec = @mod(ms, 1000) * 1_000_000,
     };
     while (true) {
-        const r = linux.syscall2(.nanosleep, @intFromPtr(&req), 0);
+        const r = linux.nanosleep(&req, null);
         const e = linux.errno(r);
         switch (e) {
             .SUCCESS => return,
             .INTR => continue,
-            else => {
-                return errnoToError(e);
-            },
+            else => return errnoToError(e),
         }
     }
 }
 
 /// Ignore signal `sig` (SIG_IGN).
 pub fn ignoreSignal(sig: u32) !void {
-    const KernelSigaction = extern struct {
-        handler: usize,
-        flags: u64,
-        restorer: usize,
-        mask: u64,
+    const act = std.posix.Sigaction{
+        .handler = .{ .handler = std.posix.SIG.IGN },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
     };
-    const act = KernelSigaction{ .handler = 1, .flags = 0, .restorer = 0, .mask = 0 };
-    _ = try check(linux.syscall4(.rt_sigaction, sig, @intFromPtr(&act), 0, 8));
+    std.posix.sigaction(@as(std.posix.SIG, @enumFromInt(sig)), &act, null);
 }
 
 /// Ignore SIGPIPE so writes to broken pipes/sockets return `error.BrokenPipe`
 /// instead of killing the process.
 pub fn ignoreSigpipe() !void {
-    const KernelSigaction = extern struct {
-        handler: usize,
-        flags: u64,
-        restorer: usize,
-        mask: u64,
-    };
-    const act = KernelSigaction{ .handler = 1, .flags = 0, .restorer = 0, .mask = 0 }; // SIG_IGN
-    _ = try check(linux.syscall4(.rt_sigaction, SIG.PIPE, @intFromPtr(&act), 0, 8));
+    return ignoreSignal(SIG.PIPE);
 }
 
 // ---------------------------------------------------------------------------
@@ -611,15 +599,26 @@ pub fn ignoreSigpipe() !void {
 /// Wait on `*word == expected` up to `timeout_ms` (negative waits forever).
 /// Errors: `WouldBlock` if `*word != expected`, `TimedOut` on timeout.
 pub fn futexWait(word: *u32, expected: u32, timeout_ms: i32) !void {
-    var ts: Timespec = undefined;
-    const ts_ptr: usize = if (timeout_ms < 0) 0 else blk: {
-        ts = .{
-            .sec = @divTrunc(timeout_ms, 1000),
-            .nsec = @mod(timeout_ms, 1000) * 1_000_000,
-        };
-        break :blk @intFromPtr(&ts);
+    var ts: linux.timespec = undefined;
+    const t: linux.futex_param4 = .{
+        .timeout = if (timeout_ms < 0) null else blk: {
+            ts = .{
+                .sec = @divTrunc(timeout_ms, 1000),
+                .nsec = @mod(timeout_ms, 1000) * 1_000_000,
+            };
+            break :blk &ts;
+        },
     };
-    _ = try check(linux.syscall6(.futex, @intFromPtr(word), FUTEX.WAIT_PRIVATE, expected, ts_ptr, 0, 0));
+    const op: linux.FUTEX_OP = .{ .cmd = .WAIT, .private = true };
+    const r = linux.futex(@ptrCast(word), op, expected, t, null, 0);
+    const e = linux.errno(r);
+    switch (e) {
+        .SUCCESS => return,
+        .INTR => return error.Interrupted,
+        .TIMEDOUT => return error.TimedOut,
+        .AGAIN => return error.WouldBlock,
+        else => return errnoToError(e),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -631,23 +630,24 @@ pub const SIG_CHLD: u32 = 17;
 /// `fork(2)`: clone(SIGCHLD, NULL, 0, 0, 0).  Returns the child pid in the
 /// parent and 0 in the child.
 pub fn fork() !i32 {
-    const r = try check(linux.syscall5(.clone, SIG_CHLD, 0, 0, 0, 0));
+    const r = try check(linux.fork());
     return @intCast(r);
 }
 
 /// `execve(path, argv, envp)`; only returns on failure.
 /// `argv`/`envp` must be NULL-terminated arrays of `[*:0]const u8`.
 pub fn execve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) SysError!void {
-    _ = try check(linux.syscall3(.execve, @intFromPtr(path), @intFromPtr(argv), @intFromPtr(envp)));
+    _ = try check(linux.execve(path, argv, envp));
     return error.Unexpected;
 }
 
 /// `wait4(pid, status, options, NULL)`; retries EINTR so a transient signal
 /// can never be mistaken for the child having exited.
 pub fn wait4(pid: fd_t, status: ?*i32, options: u32) !fd_t {
-    const sp: usize = if (status) |p| @intFromPtr(p) else 0;
+    var dummy: i32 = 0;
+    const sp: *i32 = status orelse &dummy;
     while (true) {
-        const r = linux.syscall4(.wait4, fdArg(pid), sp, options, 0);
+        const r = linux.wait4(pid, sp, options, null);
         const e = linux.errno(r);
         switch (e) {
             .SUCCESS => return @intCast(r),

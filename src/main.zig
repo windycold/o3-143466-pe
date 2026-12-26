@@ -412,15 +412,15 @@ pub fn main() void {
         log.print("\n", .{});
     }
 
-    // Raw trace buffers are read only for CPUs 0..3; pin to the first allowed
-    // one before the probe selftest so our records cannot land in a per-CPU
-    // buffer that `trace.drain` never reads.
-    const pre_aff = sys.schedGetAffinity(0) catch 0;
-    log.print("[i] affinity mask={x}\n", .{pre_aff});
+    // Capture the full allowed CPU mask before pinning: sprayDetectAllCpus()
+    // needs every allowed CPU, while the probe selftest must stay on one of
+    // the CPUs whose raw trace buffer `trace.drain` actually reads (0..3).
+    const allowed_aff = sys.schedGetAffinity(0) catch 0;
+    log.print("[i] affinity mask={x}\n", .{allowed_aff});
     {
         var pc: u32 = 0;
         while (pc < 4) : (pc += 1) {
-            if ((pre_aff & (@as(u64, 1) << @intCast(pc))) != 0) {
+            if ((allowed_aff & (@as(u64, 1) << @intCast(pc))) != 0) {
                 sys.schedSetAffinity(0, pc) catch |e| {
                     log.print("[!] sched_setaffinity({d}) failed: {s}\n", .{ pc, @errorName(e) });
                 };
@@ -460,7 +460,8 @@ pub fn main() void {
     readPco(&pco) catch |e| dieErr("pco probe failed (__per_cpu_offset)", e);
     log.print("[*] per_cpu_offset: {x} {x} {x} {x}\n", .{ pco[0], pco[1], pco[2], pco[3] });
 
-    const aff = sys.schedGetAffinity(0) catch |e| dieErr("sched_getaffinity failed", e);
+    // Use the pre-pin mask (sched_getaffinity now reports only CPU0).
+    const aff = allowed_aff;
     var cpu: u32 = 0;
     while (cpu < 4) : (cpu += 1) {
         if ((aff & (@as(u64, 1) << @intCast(cpu))) != 0 and pco[cpu] != 0) break;
